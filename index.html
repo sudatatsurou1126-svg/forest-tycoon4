@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>WOODLAND TYCOON</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:#3f6b42;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#fff}
+canvas{position:fixed;left:0;top:0;display:block}
+.panel{position:fixed;background:rgba(24,40,32,.84);border:1.5px solid rgba(255,255,255,.18);border-radius:12px;padding:7px 9px;box-shadow:0 4px 12px rgba(0,0,0,.28);pointer-events:none;font-weight:700}
+#status{left:calc(8px + env(safe-area-inset-left));top:calc(8px + env(safe-area-inset-top));width:176px}
+#lv{font-size:13px;display:flex;justify-content:space-between}
+#xpbar,#qbar{height:6px;background:rgba(255,255,255,.18);border-radius:4px;overflow:hidden;margin:4px 0}
+#xpfill,#qfill{height:100%;width:0;background:linear-gradient(90deg,#7ee081,#d7f171);transition:width .2s}
+#money{font-size:18px;color:#ffd96a}
+#quest{left:calc(8px + env(safe-area-inset-left));top:calc(86px + env(safe-area-inset-top));width:184px;font-size:12px}
+#quest small{color:#ffd96a;font-size:10px;display:block}
+#qfill{background:linear-gradient(90deg,#ffb648,#ffe17a)}
+#qinfo{display:flex;justify-content:space-between;font-size:11px;opacity:.95}
+#res{right:calc(8px + env(safe-area-inset-right));top:calc(8px + env(safe-area-inset-top));font-size:12px;width:122px;line-height:1.65}
+#res div{display:flex;justify-content:space-between}
+#res .full{color:#ff9d7a}
+#shop{position:fixed;right:calc(8px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));display:grid;gap:7px}
+.btn{width:88px;min-height:60px;border:0;border-radius:13px;background:linear-gradient(#fff6dc,#eacb8c);color:#3b2a18;font:inherit;font-weight:800;font-size:11px;line-height:1.3;box-shadow:0 4px 0 #9a7438,0 6px 10px rgba(0,0,0,.3);padding:4px}
+.btn b{display:block;font-size:12px}
+.btn span{display:block;color:#7a4a00}
+.btn.poor{filter:grayscale(.7) brightness(.85)}
+.btn.press{transform:translateY(3px);box-shadow:0 1px 0 #9a7438}
+#toasts{position:fixed;left:50%;transform:translateX(-50%);top:calc(166px + env(safe-area-inset-top));width:min(86vw,330px);pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:4px;z-index:5}
+.toast{background:rgba(20,30,24,.92);border:1.5px solid #ffd96a;border-radius:20px;padding:6px 14px;font-size:12px;font-weight:700;text-align:center;animation:pop .2s ease-out}
+@keyframes pop{from{opacity:0;transform:translateY(-8px)}}
+#reset{position:fixed;left:calc(8px + env(safe-area-inset-left));bottom:calc(8px + env(safe-area-inset-bottom));font-size:10px;background:rgba(24,40,32,.7);color:#fff;border:0;border-radius:8px;padding:7px 9px}
+@media (orientation:landscape) and (max-height:520px){
+ #shop{grid-template-columns:1fr 1fr}
+ .btn{min-height:54px}
+ #toasts{top:calc(8px + env(safe-area-inset-top));width:min(40vw,300px)}
+}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="status" class="panel">
+  <div id="lv"><span id="lvt">Lv.1</span><span id="xpt"></span></div>
+  <div id="xpbar"><div id="xpfill"></div></div>
+  <div id="money">🪙 0</div>
+</div>
+<div id="quest" class="panel">
+  <small id="qno">QUEST 1</small>
+  <div id="qtitle"></div>
+  <div id="qbar"><div id="qfill"></div></div>
+  <div id="qinfo"><span id="qprog"></span><span id="qrew"></span></div>
+</div>
+<div id="res" class="panel">
+  <div id="r-log"><span>丸太</span><span></span></div>
+  <div id="r-plank"><span>板材</span><span></span></div>
+  <div id="r-furn"><span>家具</span><span></span></div>
+  <div id="r-work"><span>作業員</span><span></span></div>
+</div>
+<div id="shop">
+  <button class="btn" data-up="worker"></button>
+  <button class="btn" data-up="equip"></button>
+  <button class="btn" data-up="cap"></button>
+  <button class="btn" data-up="speed"></button>
+</div>
+<div id="toasts"></div>
+<button id="reset">最初から</button>
+
+<script>
+'use strict';
+// ================= 基本設定 =================
+const WORLD = { w: 1400, h: 1780, border: 1000 };
+const PAD = 45;            // 建物の作業判定パディング
+const PR = 14;             // キャラクター半径
+const CONVERT_TIME = 0.5;  // 加工・製造・販売は数量に関係なくこの秒数で一括完了
+const TAU = Math.PI * 2;
+const SAVE_KEY = 'woodland_tycoon_v1';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let VW = 0, VH = 0, DPR = 1, ZOOM = 1;
+
+function resize() {
+  VW = window.innerWidth; VH = window.innerHeight;
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(VW * DPR); canvas.height = Math.round(VH * DPR);
+  canvas.style.width = VW + 'px'; canvas.style.height = VH + 'px';
+  ZOOM = Math.max(0.7, Math.min(1.25, Math.min(VW, VH) / 440));
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 200));
+resize();
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+
+let seed = 7;
+function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+const rr = (a, b) => a + rnd() * (b - a);
+
+// ================= 状態 =================
+const S = {
+  money: 0, xp: 0, level: 1,
+  log: 0, plank: 0, furn: 0,
+  up: { worker: 0, equip: 0, cap: 0, speed: 0 },
+  total: { log: 0, plank: 0, furn: 0, sold: 0 },
+  quest: 0,
+  millStock: 0, millOut: 0
+};
+const player = { x: 700, y: 900, vx: 0, vy: 0, faceX: 1, faceY: 0, walk: 0, moving: false, action: null, chopT: 0, tree: null, dustT: 0 };
+const cam = { x: player.x, y: player.y };
+
+const capacity = () => 12 + S.up.cap * 4;
+const moveSpeed = () => 320 + S.up.speed * 35;
+const workRate = () => 1 + S.up.equip * 0.2;
+const price = () => Math.round(350 * (1 + (S.level - 1) * 0.02));
+
+// ================= マップ =================
+const buildings = {
+  mill:   { id: 'mill',   name: 'SAWMILL',     x0: 170, x1: 450,  y: 1130, d: 110, t: 0, busy: 0, stockT: 0 },
+  shop:   { id: 'shop',   name: 'WORKSHOP',    x0: 900, x1: 1180, y: 1280, d: 110, t: 0, busy: 0 },
+  market: { id: 'market', name: 'WOOD MARKET', x0: 450, x1: 730,  y: 1600, d: 110, t: 0, busy: 0 }
+};
+const BL = Object.values(buildings);
+
+const trees = [];
+(function placeTrees() {
+  let tries = 0;
+  while (trees.length < 44 && tries++ < 4000) {
+    const x = rr(60, WORLD.w - 60), y = rr(90, 830);
+    if (dist(x, y, 700, 900) < 150) continue;
+    if (trees.some(t => dist(t.x, t.y, x, y) < 100)) continue;
+    trees.push({ x, y, logs: 3, regrow: 0, shake: 0, s: rr(0.92, 1.12), owner: null });
+  }
+})();
+const REGROW = 14;
+
+const borderTrees = [];
+for (let y = -WORLD.border; y < WORLD.h + WORLD.border; y += 92) {
+  for (let x = -WORLD.border; x < WORLD.w + WORLD.border; x += 88) {
+    const px = x + rr(-22, 22), py = y + rr(-22, 22);
+    if (px > -40 && px < WORLD.w + 40 && py > -30 && py < WORLD.h + 70) continue;
+    borderTrees.push({ x: px, y: py, s: rr(0.95, 1.3) });
+  }
+}
+
+const rocks = [[90,880],[520,905],[1080,860],[1330,960],[80,1330],[760,1210],[1300,1480],[250,1650],[980,1690],[640,420]]
+  .map(([x, y]) => ({ x, y, r: rr(14, 22) }));
+
+const deco = [];
+for (let i = 0; i < 2600; i++) {
+  const x = rr(-300, WORLD.w + 300), y = rr(-300, WORLD.h + 300);
+  const forest = y < 940;
+  const k = rnd();
+  const type = forest ? (k < .68 ? 'grass' : k < .86 ? 'flower' : 'pebble') : (k < .22 ? 'grass' : k < .26 ? 'flower' : k < .62 ? 'pebble' : 'stone');
+  deco.push({ x, y, type, c: rnd(), p: rnd() * TAU });
+}
+for (let x = -WORLD.border; x < WORLD.w + WORLD.border; x += 17) {
+  deco.push({ x, y: 940 + Math.sin(x * 0.013) * 28 + rr(-20, 20), type: 'tuft', c: rnd(), p: rnd() * TAU });
+}
+
+// ================= 作業員 =================
+const workers = [];
+function addWorker() {
+  const i = workers.length;
+  workers.push({ x: 300 + (i % 4) * 36, y: 990 + Math.floor(i / 4) * 30, state: 'seek', tree: null, chopT: 0, carry: 0, walk: 0, faceX: 1, faceY: 0, moving: false, wait: i * 0.3 });
+}
+function moveToward(w, tx, ty, dt) {
+  const dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy);
+  const step = (150 + S.up.equip * 10) * dt;
+  if (d <= step) { w.x = tx; w.y = ty; w.moving = false; return true; }
+  w.x += dx / d * step; w.y += dy / d * step;
+  w.faceX = dx / d; w.faceY = dy / d; w.moving = true; w.walk += dt * 11;
+  return false;
+}
+function releaseTree(w) { if (w.tree && w.tree.owner === w) w.tree.owner = null; w.tree = null; }
+function updateWorker(w, dt, index) {
+  if (w.wait > 0) { w.wait -= dt; w.moving = false; return; }
+  if (w.state === 'seek') {
+    let best = null, bd = 1e9;
+    for (const t of trees) {
+      if (t.logs <= 0 || (t.owner && t.owner !== w)) continue;
+      const d = dist(w.x, w.y, t.x, t.y);
+      if (d < bd) { bd = d; best = t; }
+    }
+    if (best) { best.owner = w; w.tree = best; w.state = 'go'; }
+    else if (w.carry > 0) w.state = 'haul';
+    else { w.moving = false; w.wait = 1; }
+  } else if (w.state === 'go') {
+    const t = w.tree;
+    if (!t || t.logs <= 0) { releaseTree(w); w.state = 'seek'; return; }
+    const side = w.x < t.x ? -1 : 1;
+    if (moveToward(w, t.x + side * 34, t.y + 6, dt)) { w.state = 'chop'; w.chopT = 0; }
+  } else if (w.state === 'chop') {
+    const t = w.tree;
+    if (!t || t.logs <= 0) { releaseTree(w); w.state = w.carry >= 3 ? 'haul' : 'seek'; return; }
+    w.faceX = t.x > w.x ? 1 : -1; w.faceY = 0; w.moving = false;
+    w.chopT += dt * workRate() / 0.95;
+    if (w.chopT >= 1) { w.chopT = 0; hitTree(t); w.carry++; }
+  } else if (w.state === 'haul') {
+    const m = buildings.mill;
+    const tx = m.x0 + 35 + (index % 5) * 52, ty = m.y - m.d - 22;
+    if (moveToward(w, tx, ty, dt)) {
+      S.millStock += w.carry; S.total.log += w.carry;
+      floatText(w.x, w.y - 60, '丸太 +' + w.carry, '#ffe2b0');
+      w.carry = 0; w.state = 'seek'; w.wait = 0.4;
+    }
+  }
+}
+
+// ================= エフェクト =================
+const particles = [], floats = [], flyers = [];
+function puff(x, y, color, n, opt = {}) {
+  for (let i = 0; i < n && particles.length < 350; i++) {
+    particles.push({
+      x, y, vx: (Math.random() - .5) * (opt.spread || 120), vy: -Math.random() * (opt.up || 110),
+      g: opt.g === undefined ? 260 : opt.g, life: opt.life || .7, age: 0, r: (opt.r || 3) * (.6 + Math.random() * .8), color, grow: opt.grow || 0
+    });
+  }
+}
+function floatText(x, y, text, color) { if (floats.length < 40) floats.push({ x, y, text, color, age: 0 }); }
+function flyItem(from, type) { if (flyers.length < 40) flyers.push({ x: from.x, y: from.y - 50, type, t: 0 }); }
+
+const lastToast = {};
+function toast(msg, cooldown = 0) {
+  const now = performance.now();
+  if (cooldown && now - (lastToast[msg] || -1e9) < cooldown) return;
+  lastToast[msg] = now;
+  const box = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast'; el.textContent = msg;
+  box.appendChild(el);
+  while (box.children.length > 2) box.firstChild.remove();
+  setTimeout(() => el.remove(), 1500);
+}
+
+function gainXP(n) {
+  S.xp += n;
+  while (S.xp >= xpNeed()) {
+    S.xp -= xpNeed(); S.level++;
+    toast('⭐ レベルアップ！ Lv.' + S.level + '（販売価格UP）');
+    puff(player.x, player.y - 60, '#fff27a', 26, { spread: 240, up: 220 });
+  }
+}
+function xpNeed() { return Math.round(100 * Math.pow(S.level, 1.3)); }
+
+// ================= クエスト =================
+const QBASE = [
+  { key: 'log',   need: 6, total: 6, title: '丸太を6本集める',        reward: 1000, xp: 40 },
+  { key: 'plank', need: 8, total: 8, title: '板材を8枚製造する',      reward: 1500, xp: 60 },
+  { key: 'furn',  need: 3, total: 3, title: '家具を3個製造する',      reward: 2200, xp: 80 },
+  { key: 'sold',  need: 3, total: 3, title: '家具を3個販売する',      reward: 3000, xp: 100 },
+  { key: 'sold',  need: 6, total: 9, title: '家具をさらに6個販売する', reward: 4500, xp: 140 }
+];
+// total は累計の目標値。6番目以降は段階的に増えるエンドレスクエスト
+function questAt(i) {
+  if (i < QBASE.length) return QBASE[i];
+  const totals = { log: 6, plank: 8, furn: 3, sold: 9 };
+  const keys = ['log', 'plank', 'furn', 'sold'];
+  const base = { log: 20, plank: 24, furn: 10, sold: 10 };
+  const text = { log: ['丸太をさらに', '本集める'], plank: ['板材をさらに', '枚製造する'], furn: ['家具をさらに', '個製造する'], sold: ['家具をさらに', '個販売する'] };
+  let q = null;
+  for (let n = QBASE.length; n <= i; n++) {
+    const e = n - QBASE.length, key = keys[e % 4], tier = Math.floor(e / 4);
+    const need = Math.round(base[key] * (1 + tier * 0.5));
+    totals[key] += need;
+    q = { key, need, total: totals[key], title: text[key][0] + need + text[key][1], reward: 3000 + e * 700, xp: 120 + e * 20 };
+  }
+  return q;
+}
+let questDelay = 0;
+function updateQuest(dt) {
+  if (questDelay > 0) { questDelay -= dt; return; }
+  const q = questAt(S.quest);
+  if (S.total[q.key] >= q.total) {
+    S.money += q.reward; S.quest++; questDelay = 1.6;
+    toast('🎉 クエスト達成！ 🪙' + q.reward.toLocaleString() + ' +' + q.xp + 'XP');
+    for (const c of ['#ffd15c', '#ff7a6b', '#7ee081', '#7bc8ff']) puff(player.x, player.y - 80, c, 12, { spread: 300, up: 260, life: 1.1 });
+    floatText(player.x, player.y - 100, 'QUEST CLEAR!', '#fff27a');
+    gainXP(q.xp);
+  }
+}
+
+// ================= 強化ショップ =================
+const UPS = {
+  worker: { label: '作業員雇用', base: 2000, mul: 1.75, max: 8 },
+  equip:  { label: '設備強化',   base: 1500, mul: 1.7,  max: 10 },
+  cap:    { label: '運搬容量UP', base: 800,  mul: 1.55, max: 20 },
+  speed:  { label: '移動速度UP', base: 900,  mul: 1.65, max: 8 }
+};
+const cost = k => Math.round(UPS[k].base * Math.pow(UPS[k].mul, S.up[k]) / 10) * 10;
+function buy(k) {
+  if (S.up[k] >= UPS[k].max) return toast('これ以上は強化できません', 1000);
+  const c = cost(k);
+  if (S.money < c) return toast('資金不足！ あと 🪙' + (c - S.money).toLocaleString(), 800);
+  S.money -= c; S.up[k]++;
+  if (k === 'worker') { addWorker(); toast('👷 作業員を雇いました'); }
+  if (k === 'equip') toast('🔧 設備強化！ 伐採が速く、板材が増えやすくなりました');
+  if (k === 'cap') toast('🎒 運搬容量が ' + capacity() + ' になりました');
+  if (k === 'speed') toast('👟 移動速度がアップしました');
+  puff(player.x, player.y - 30, '#ffe680', 20, { spread: 220, up: 180 });
+  save(); updateHUD();
+}
+
+// ================= 入力 =================
+const joy = { id: null, sx: 0, sy: 0, x: 0, y: 0, dx: 0, dy: 0 };
+const JR = 52;
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (joy.id !== null) return;
+  joy.id = e.pointerId; joy.sx = joy.x = e.clientX; joy.sy = joy.y = e.clientY; joy.dx = joy.dy = 0;
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerId !== joy.id) return;
+  let dx = e.clientX - joy.sx, dy = e.clientY - joy.sy;
+  const d = Math.hypot(dx, dy);
+  if (d > JR) { // 指に追従させて方向転換しやすくする
+    joy.sx += dx / d * (d - JR); joy.sy += dy / d * (d - JR);
+    dx = dx / d * JR; dy = dy / d * JR;
+  }
+  joy.x = joy.sx + dx; joy.y = joy.sy + dy;
+  if (d < 6) joy.dx = joy.dy = 0;
+  else { joy.dx = dx / JR; joy.dy = dy / JR; }
+});
+function endJoy(e) { if (!e || e.pointerId === joy.id) { joy.id = null; joy.dx = joy.dy = 0; } }
+canvas.addEventListener('pointerup', endJoy);
+canvas.addEventListener('pointercancel', endJoy);
+canvas.addEventListener('lostpointercapture', endJoy);
+
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; endJoy(); });
+for (const ev of ['touchmove', 'gesturestart', 'gesturechange', 'dblclick', 'contextmenu', 'selectstart'])
+  document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+document.addEventListener('touchend', e => e.preventDefault(), { passive: false });
+window.addEventListener('wheel', e => e.preventDefault(), { passive: false });
+
+document.querySelectorAll('.btn').forEach(b => {
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.classList.add('press'); buy(b.dataset.up); });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => b.classList.remove('press'));
+  b.addEventListener('click', e => { if (e.detail === 0) buy(b.dataset.up); }); // キーボード操作
+});
+
+let resetArm = 0, noSave = false;
+document.getElementById('reset').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (performance.now() - resetArm < 3000) {
+    noSave = true;
+    try { localStorage.removeItem(SAVE_KEY); } catch (_) {}
+    location.reload();
+  } else { resetArm = performance.now(); toast('もう一度押すとデータを消去します'); }
+});
+
+// ================= 更新 =================
+function rectDist(b, x, y) {
+  const dx = Math.max(b.x0 - x, 0, x - b.x1), dy = Math.max(b.y - b.d - y, 0, y - b.y);
+  return Math.hypot(dx, dy);
+}
+const isNear = b => rectDist(b, player.x, player.y) <= PAD + PR;
+
+function collide() {
+  for (const b of BL) {
+    const x0 = b.x0 - PR, x1 = b.x1 + PR, y0 = b.y - b.d - 6, y1 = b.y + 8;
+    if (player.x > x0 && player.x < x1 && player.y > y0 && player.y < y1) {
+      const m = [player.x - x0, x1 - player.x, player.y - y0, y1 - player.y];
+      const i = m.indexOf(Math.min(...m));
+      if (i === 0) player.x = x0; else if (i === 1) player.x = x1; else if (i === 2) player.y = y0; else player.y = y1;
+    }
+  }
+  const circle = (cx, cy, r) => {
+    const dx = player.x - cx, dy = player.y - cy, d = Math.hypot(dx, dy);
+    if (d < r && d > 0.01) { player.x = cx + dx / d * r; player.y = cy + dy / d * r; }
+  };
+  for (const r of rocks) circle(r.x, r.y, r.r + 8);
+  for (const t of trees) circle(t.x, t.y, t.logs > 0 ? 20 : 12);
+}
+
+function hitTree(t) {
+  t.logs--; t.shake = 1;
+  puff(t.x, t.y - 22, '#c99a62', 9, { up: 130 });
+  puff(t.x, t.y - 70, '#4ea362', 3, { up: 40, g: 90, life: 1 });
+  if (t.logs <= 0) { t.regrow = 0; t.owner = null; }
+}
+
+function updatePlayer(dt) {
+  let ix = joy.dx, iy = joy.dy;
+  const kx = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const ky = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0);
+  if (kx || ky) { ix = kx; iy = ky; }
+  const m = Math.hypot(ix, iy);
+  if (m > 1) { ix /= m; iy /= m; }
+  player.moving = m > 0.05;
+  if (player.moving) {
+    player.x = clamp(player.x + ix * moveSpeed() * dt, 20, WORLD.w - 20);
+    player.y = clamp(player.y + iy * moveSpeed() * dt, 40, WORLD.h - 20);
+    const n = Math.hypot(ix, iy);
+    player.faceX = ix / n; player.faceY = iy / n;
+    player.walk += dt * (6 + Math.min(1, m) * moveSpeed() / 34);
+    player.dustT -= dt;
+    if (player.dustT <= 0) {
+      player.dustT = Math.max(.035, .12 - S.up.speed * .012);
+      puff(player.x - ix * 14, player.y, S.up.speed >= 3 ? '#fff1a8' : 'rgba(235,225,195,.8)', 1 + Math.floor(S.up.speed / 3), { up: 40, spread: 40, g: 40, life: .4, r: 3 + S.up.speed * .35 });
+    }
+  }
+  collide();
+}
+
+function face(x, y) {
+  const dx = x - player.x, dy = y - player.y, d = Math.hypot(dx, dy) || 1;
+  player.faceX = dx / d; player.faceY = dy / d;
+}
+
+// 丸太 n 本を板材に変換した枚数（設備強化で確率的に+1）
+function planksFrom(n) {
+  let out = n * 2;
+  for (let i = 0; i < n; i++) if (Math.random() < Math.min(.6, S.up.equip * .08)) out++;
+  return out;
+}
+
+function updateActions(dt) {
+  player.action = null; player.tree = null;
+  const cap = capacity(), rate = workRate();
+  const near = BL.filter(isNear);
+  // 範囲から出たら進捗はリセット
+  for (const b of BL) if (!near.includes(b)) b.t = 0;
+  for (const b of near) {
+    const cx = (b.x0 + b.x1) / 2, cy = b.y - b.d / 2;
+    const ready = b.id === 'mill' ? S.log > 0 || S.millOut > 0 : b.id === 'shop' ? S.plank >= 2 : S.furn > 0;
+    if (!ready) { b.t = 0; continue; }
+    player.action = { mill: 'saw', shop: 'hammer', market: 'sell' }[b.id];
+    face(cx, cy); b.busy = .25;
+    b.t += dt / CONVERT_TIME;
+    if (b.t < 1) continue;
+    b.t = 0;
+    if (b.id === 'mill') {
+      const made = planksFrom(S.log), got = made + S.millOut;
+      S.total.plank += made; gainXP(S.log * 2);
+      S.log = 0; S.millOut = 0; S.plank += got;
+      flyItem({ x: cx, y: b.y }, 'plank');
+      floatText(player.x, player.y - 90, '板材 +' + got, '#ffe6b5');
+    } else if (b.id === 'shop') {
+      const n = Math.floor(S.plank / 2);
+      S.plank -= n * 2; S.furn += n; S.total.furn += n; gainXP(n * 4);
+      flyItem({ x: cx, y: b.y }, 'furn');
+      floatText(player.x, player.y - 90, '家具 +' + n, '#ffd3a1');
+    } else {
+      const n = S.furn, earned = n * price();
+      S.furn = 0; S.total.sold += n; S.money += earned; gainXP(n * 5);
+      floatText(cx, b.y - 165, '🪙 +' + earned.toLocaleString(), '#ffe066');
+      puff(cx, b.y - 150, '#ffd84a', 24, { spread: 200, up: 180 });
+      toast('💰 家具を' + n + '個販売しました');
+    }
+  }
+  if (near.length) return;
+
+  let best = null, bd = 74;
+  for (const t of trees) {
+    if (t.logs <= 0) continue;
+    const d = dist(player.x, player.y, t.x, t.y);
+    if (d < bd) { bd = d; best = t; }
+  }
+  if (!best) { player.chopT = 0; return; }
+  if (S.log >= cap) { toast('丸太がいっぱい！ 製材所へ運ぼう', 3000); player.chopT = 0; return; }
+  player.action = 'chop'; player.tree = best; face(best.x, best.y);
+  player.chopT += dt * rate / 0.55;
+  if (player.chopT >= 1) {
+    player.chopT = 0; hitTree(best);
+    S.log++; S.total.log++; gainXP(1);
+    flyItem(best, 'log');
+    floatText(player.x, player.y - 90, '丸太 +1', '#ffe2b0');
+  }
+}
+
+let time = 0;
+function update(dt) {
+  time += dt;
+  for (const b of BL) b.busy = Math.max(0, b.busy - dt);
+  updatePlayer(dt);
+  updateActions(dt);
+  workers.forEach((w, i) => updateWorker(w, dt, i));
+
+  // 作業員が運んだ丸太は製材所が自動で加工し、受取り置き場にためる
+  const mill = buildings.mill;
+  if (S.millStock > 0) {
+    mill.busy = Math.max(mill.busy, .1);
+    mill.stockT += dt / CONVERT_TIME;
+    if (mill.stockT >= 1) {
+      mill.stockT = 0;
+      const n = planksFrom(S.millStock);
+      S.millStock = 0; S.millOut += n; S.total.plank += n;
+    }
+  }
+
+  for (const t of trees) {
+    t.shake = Math.max(0, t.shake - dt * 3.5);
+    if (t.logs <= 0) {
+      t.regrow += dt;
+      if (t.regrow >= REGROW) { t.logs = 3; t.regrow = 0; }
+    }
+  }
+  if (mill.busy > 0 && Math.random() < dt * 26) puff(mill.x1 + 4, mill.y - 34, '#e8c48a', 2, { spread: 150, up: 120, r: 2.5 });
+  const sh = buildings.shop;
+  if (sh.busy > 0 && Math.random() < dt * 9) puff(sh.x0 + 66, sh.y - 196, 'rgba(255,255,255,.75)', 1, { spread: 24, up: 45, g: -28, life: 1.8, r: 8, grow: 9 });
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.age += dt; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.grow * dt;
+    if (p.age >= p.life) particles.splice(i, 1);
+  }
+  for (let i = floats.length - 1; i >= 0; i--) { floats[i].age += dt; floats[i].y -= 34 * dt; if (floats[i].age > 1) floats.splice(i, 1); }
+  for (let i = flyers.length - 1; i >= 0; i--) { flyers[i].t += dt * 3.2; if (flyers[i].t >= 1) flyers.splice(i, 1); }
+
+  updateQuest(dt);
+  const k = 1 - Math.exp(-dt * 12);
+  cam.x = lerp(cam.x, player.x, k); cam.y = lerp(cam.y, player.y - 30, k);
+}
+
+// ================= 描画ヘルパー =================
+function ell(x, y, rx, ry, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); ctx.fill(); }
+function rrect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function box(x, y, w, h, color, r = 0) { ctx.fillStyle = color; if (r) { rrect(x, y, w, h, r); ctx.fill(); } else ctx.fillRect(x, y, w, h); }
+function poly(pts, color) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(pts[0], pts[1]);
+  for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]);
+  ctx.closePath(); ctx.fill();
+}
+function label(text, x, y, size, color = '#fff') {
+  ctx.font = '800 ' + size + 'px -apple-system,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(25,35,28,.8)'; ctx.lineJoin = 'round';
+  ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y);
+}
+function progressBar(x, y, p, color) {
+  box(x - 24, y, 48, 8, 'rgba(15,25,20,.8)', 4);
+  if (p > 0.02) box(x - 22, y + 2, 44 * clamp(p, 0, 1), 4, color, 2);
+}
+
+// ================= 地面 =================
+function drawGround(v) {
+  const g = ctx.createLinearGradient(0, 0, 0, WORLD.h);
+  const s = y => y / WORLD.h;
+  g.addColorStop(0, '#4e7a48'); g.addColorStop(s(700), '#689654'); g.addColorStop(s(890), '#76985a');
+  g.addColorStop(s(990), '#c4b08b'); g.addColorStop(1, '#d9c7a3');
+  ctx.fillStyle = g; ctx.fillRect(v.l, v.t, v.r - v.l, v.b - v.t);
+
+  // 石畳の道
+  ctx.strokeStyle = 'rgba(232,219,188,.75)'; ctx.lineWidth = 80; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(700, 920); ctx.lineTo(680, 1220); ctx.lineTo(310, 1220); ctx.moveTo(680, 1220);
+  ctx.lineTo(820, 1350); ctx.lineTo(1040, 1360); ctx.moveTo(820, 1350); ctx.lineTo(800, 1690); ctx.lineTo(590, 1690); ctx.stroke();
+
+  for (const d of deco) {
+    if (d.x < v.l - 20 || d.x > v.r + 20 || d.y < v.t - 20 || d.y > v.b + 20) continue;
+    if (d.type === 'grass' || d.type === 'tuft') {
+      const big = d.type === 'tuft' ? 1.7 : 1, sway = Math.sin(time * 1.6 + d.p) * 1.4;
+      ctx.strokeStyle = d.c < .5 ? '#3f6b39' : '#86ad5e'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = -1; i <= 1; i++) { ctx.moveTo(d.x + i * 3 * big, d.y); ctx.lineTo(d.x + i * 6 * big + sway, d.y - (i ? 7 : 11) * big); }
+      ctx.stroke();
+    } else if (d.type === 'flower') {
+      const col = d.c < .33 ? '#fff4d6' : d.c < .66 ? '#ffd15c' : '#f19ab0';
+      ell(d.x - 3, d.y, 2.6, 2.6, col); ell(d.x + 3, d.y, 2.6, 2.6, col); ell(d.x, d.y - 3, 2.6, 2.6, col); ell(d.x, d.y + 3, 2.6, 2.6, col); ell(d.x, d.y, 1.8, 1.8, '#a5621f');
+    } else if (d.type === 'pebble') {
+      ell(d.x, d.y, 3 + d.c * 3, 2 + d.c * 2, d.c < .5 ? '#918d78' : '#b4ad94');
+    } else {
+      box(d.x, d.y, 18 + d.c * 14, 10 + d.c * 6, 'rgba(255,245,220,.28)', 5);
+    }
+  }
+}
+
+function drawGuide(b) {
+  const near = isNear(b);
+  const x = b.x0 - PAD, y = b.y - b.d - PAD, w = b.x1 - b.x0 + PAD * 2, h = b.d + PAD * 2;
+  ctx.save();
+  rrect(x, y, w, h, 36);
+  if (near) {
+    ctx.fillStyle = 'rgba(255,236,130,.2)'; ctx.fill();
+    ctx.shadowColor = '#ffe566'; ctx.shadowBlur = 20;
+  }
+  ctx.setLineDash([12, 9]); ctx.lineDashOffset = -time * (near ? 28 : 0);
+  ctx.lineWidth = near ? 5 : 3; ctx.strokeStyle = near ? '#fff27a' : 'rgba(255,255,255,.5)'; ctx.stroke();
+  ctx.restore();
+}
+
+// ================= 自然物 =================
+const PINE = ['#1b4d33', '#276942', '#378550', '#4ea362'];
+function drawTreeShape(x, y, s, shake) {
+  const sx = Math.sin(time * 55) * shake * 4;
+  ell(x + 4, y + 2, 34 * s, 13 * s, 'rgba(20,35,28,.4)');
+  box(x - 8 * s + sx * .3, y - 34 * s, 8 * s, 35 * s, '#8c583a');
+  box(x + sx * .3, y - 34 * s, 8 * s, 35 * s, '#4d2e1c');
+  for (let i = 0; i < 4; i++) {
+    const w = (43 - i * 7.5) * s, by = y - (24 + i * 20) * s, ox = x + sx * (0.4 + i * .25);
+    poly([ox - w, by, ox, by - 38 * s, ox + w, by, ox, by + 7 * s], PINE[i]);
+    poly([ox, by - 38 * s, ox + w, by, ox, by + 7 * s], 'rgba(0,20,10,.13)');
+  }
+}
+function drawTree(t) {
+  if (t.logs > 0) { drawTreeShape(t.x, t.y, t.s, t.shake); return; }
+  const p = t.regrow / REGROW;
+  ell(t.x + 3, t.y + 2, 20, 8, 'rgba(20,35,28,.4)');
+  box(t.x - 12, t.y - 12, 12, 13, '#8c583a'); box(t.x, t.y - 12, 12, 13, '#4d2e1c');
+  ell(t.x, t.y - 12, 12, 6, '#d9ad73');
+  ctx.strokeStyle = '#8f6238'; ctx.lineWidth = 1;
+  for (const r of [8, 4.5, 1.5]) { ctx.beginPath(); ctx.ellipse(t.x, t.y - 12, r, r / 2, 0, 0, TAU); ctx.stroke(); }
+  if (p > .15 && p < .45) { // 芽
+    box(t.x + 14, t.y - 12, 2.5, 13, '#4f8a3a'); ell(t.x + 11, t.y - 12, 5, 3, '#8fd06a'); ell(t.x + 20, t.y - 13, 5, 3, '#8fd06a');
+  } else if (p >= .45) { // 若木
+    drawTreeShape(t.x + 8, t.y + 4, .35 + (p - .45) * .8, 0);
+  }
+  progressBar(t.x, t.y + 9, p, '#8fd06a');
+}
+function drawRock(r) {
+  ell(r.x + 3, r.y + 2, r.r * 1.2, r.r * .5, 'rgba(20,35,28,.35)');
+  poly([r.x - r.r, r.y, r.x - r.r * .6, r.y - r.r, r.x + r.r * .2, r.y - r.r * 1.2, r.x + r.r, r.y - r.r * .4, r.x + r.r * .9, r.y + 2], '#8f958c');
+  poly([r.x - r.r * .6, r.y - r.r, r.x + r.r * .2, r.y - r.r * 1.2, r.x, r.y - r.r * .5], '#b9bfb5');
+  poly([r.x + r.r * .2, r.y - r.r * 1.2, r.x + r.r, r.y - r.r * .4, r.x + r.r * .9, r.y + 2, r.x + r.r * .2, r.y], '#6c716a');
+}
+
+// ================= 建物 =================
+const BSTYLE = {
+  mill:   { wall: '#b98555', side: '#77502f', roof: '#8d4b36', roofSide: '#62301f' },
+  shop:   { wall: '#d8b98a', side: '#96774e', roof: '#4f6d7a', roofSide: '#334954' },
+  market: { wall: '#e8d7b0', side: '#a8926a', roof: '#7b8f4e', roofSide: '#566532' }
+};
+function drawBuilding(b) {
+  const st = BSTYLE[b.id], sd = 46, x0 = b.x0, x1 = b.x1 - sd, y = b.y, H = 92, rise = 58;
+  const behind = player.y < y - b.d + 10 && player.y > y - b.d - 130 && player.x > b.x0 - 20 && player.x < b.x1 + 20;
+  ctx.save();
+  if (behind) ctx.globalAlpha = .55;
+  poly([x0, y, x1, y, b.x1 + 16, y - rise + 6, x0 + 30, y - rise], 'rgba(20,35,28,.3)');
+  // 右側面と正面壁
+  poly([x1, y, b.x1, y - rise, b.x1, y - rise - H, x1, y - H], st.side);
+  box(x0, y - H, x1 - x0, H, st.wall);
+  ctx.strokeStyle = 'rgba(70,40,20,.22)'; ctx.lineWidth = 2; ctx.beginPath();
+  for (let i = 16; i < H; i += 16) { ctx.moveTo(x0, y - i); ctx.lineTo(x1, y - i); ctx.lineTo(b.x1, y - i - rise); }
+  ctx.stroke();
+  // 屋根（正面の切妻屋根＋右側の面）
+  const mx = (x0 + x1) / 2;
+  poly([mx, y - H - 52, mx + sd, y - H - 52 - rise, b.x1 + 12, y - H - rise, x1 + 12, y - H], st.roofSide);
+  poly([x0, y - H, mx, y - H - 52, x1, y - H], st.wall);
+  poly([x0 - 14, y - H + 2, mx, y - H - 52, mx + sd, y - H - 52 - rise, x0 - 14 + sd, y - H + 2 - rise], st.roof);
+  ctx.strokeStyle = '#f3e2bd'; ctx.lineWidth = 6; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(x0 - 14, y - H + 2); ctx.lineTo(mx, y - H - 52); ctx.lineTo(x1 + 12, y - H); ctx.stroke();
+  // 扉と窓
+  box(mx - 22, y - 52, 44, 52, '#5a3a24', 4); ell(mx + 12, y - 26, 3, 3, '#ffd15c');
+  for (const wx of [x0 + 16, x1 - 46]) {
+    box(wx, y - 68, 30, 28, '#5a3a24', 3); box(wx + 3, y - 65, 24, 22, b.busy > 0 ? '#ffe58a' : '#9ccbd6');
+    box(wx + 14, y - 65, 2, 22, '#5a3a24');
+  }
+
+  if (b.id === 'mill') drawSaw(b);
+  if (b.id === 'shop') {
+    box(x0 + 50, y - 188, 26, 52, '#a4513c'); box(x0 + 68, y - 188, 8, 52, '#743628');
+    box(x0 + 46, y - 194, 34, 9, '#c9775c');
+    ctx.fillStyle = 'rgba(255,230,200,.45)';
+    for (let i = 0; i < 5; i++) ctx.fillRect(x0 + 52 + (i % 2) * 8, y - 180 + i * 9, 10, 2);
+  }
+  if (b.id === 'market') {
+    const n = 8, w = (x1 - x0 + 16) / n, ax = x0 - 8;
+    for (let i = 0; i < n; i++) {
+      const col = i % 2 ? '#fff6ea' : '#d8443a';
+      poly([ax + i * w + 8, y - 84, ax + (i + 1) * w + 8, y - 84, ax + (i + 1) * w - 2, y - 56, ax + i * w - 2, y - 56], col);
+      ell(ax + i * w - 2 + w / 2, y - 56, w / 2, 7, col);
+    }
+    for (const cx of [x0 + 28, x1 - 34]) { box(cx - 18, y - 16, 36, 18, '#9b6a3c', 2); ell(cx - 7, y - 18, 7, 7, '#e0a23f'); ell(cx + 8, y - 18, 7, 7, '#c9603a'); }
+  }
+  const signY = y - H - 16;
+  box(mx - 62, signY - 11, 124, 23, '#4a3222', 6);
+  label(b.name, mx, signY + 1, 13, '#ffe7a8');
+  ctx.restore();
+}
+function drawSaw(b) {
+  const x = b.x1 + 4, y = b.y - 30, r = 36, a = time * (b.busy > 0 ? 17 : .8);
+  ell(x + 2, b.y + 6, 40, 9, 'rgba(20,35,28,.35)');
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+  ctx.fillStyle = '#c3ced3'; ctx.beginPath();
+  for (let i = 0; i < 16; i++) {
+    const t = i / 16 * TAU;
+    ctx.lineTo(Math.cos(t) * (r + 8), Math.sin(t) * (r + 8));
+    ctx.lineTo(Math.cos(t + .25) * r, Math.sin(t + .25) * r);
+  }
+  ctx.closePath(); ctx.fill();
+  ell(0, 0, r - 6, r - 6, '#dfe7ea'); ell(0, 0, 9, 9, '#5e6b72');
+  box(-r + 9, -2, 14, 4, '#9aa8ae'); box(r - 23, -2, 14, 4, '#9aa8ae');
+  ctx.restore();
+  box(x - 44, b.y - 14, 82, 16, '#77502f', 3);
+}
+function drawStockpile() {
+  const m = buildings.mill;
+  if (S.millStock > 0 || S.millOut > 0) {
+    for (let i = 0; i < Math.min(9, S.millStock); i++) drawItem('log', m.x0 - 26, m.y - 6 - i * 8);
+    for (let i = 0; i < Math.min(9, Math.ceil(S.millOut / 2)); i++) drawItem('plank', m.x0 + 24, m.y + 24 - i * 7);
+  }
+}
+
+// ================= アイテムとキャラクター =================
+function drawItem(type, x, y) {
+  if (type === 'log') {
+    box(x - 14, y - 5, 28, 10, '#8c583a', 4); box(x - 14, y + 1, 28, 4, '#4d2e1c', 2);
+    ell(x + 13, y, 4, 5, '#e2b97e'); ell(x + 13, y, 1.6, 2, '#9a6b3d');
+  } else if (type === 'plank') {
+    box(x - 15, y - 4, 30, 7, '#e9bd77', 1); box(x - 15, y + 1, 30, 2.5, '#b98546');
+  } else {
+    box(x - 11, y - 8, 22, 6, '#a65f32', 2); box(x - 9, y - 3, 4, 10, '#7a4120'); box(x + 5, y - 3, 4, 10, '#7a4120'); box(x - 11, y - 13, 4, 7, '#a65f32');
+  }
+}
+function drawStack(x, y, items) {
+  const n = Math.min(10, items.length);
+  for (let i = 0; i < n; i++) drawItem(items[i], x + Math.sin(player.walk * .5 + i * .4) * (player.moving ? i * .25 : 0), y - i * 8.5);
+  if (items.length > 10) label('×' + items.length, x, y - n * 8.5 - 8, 13, '#ffe066');
+}
+function stackItems() {
+  // 10段の中に所持している全種類が見えるよう、割合に応じて配分する
+  const have = [['log', S.log], ['plank', S.plank], ['furn', S.furn]].filter(a => a[1] > 0);
+  const total = S.log + S.plank + S.furn;
+  const items = [];
+  if (total <= 10) { for (const [t, n] of have) for (let i = 0; i < n; i++) items.push(t); return { items, total }; }
+  const alloc = have.map(() => 1);
+  for (let left = 10 - have.length; left > 0; left--) {
+    let bi = 0;
+    have.forEach((h, i) => { if (h[1] / alloc[i] > have[bi][1] / alloc[bi]) bi = i; });
+    alloc[bi]++;
+  }
+  have.forEach((h, i) => { for (let k = 0; k < alloc[i]; k++) items.push(h[0]); });
+  return { items, total };
+}
+function drawAxe(hx, hy, dir, p) {
+  // 前半で振りかぶり、後半で一気に振り下ろす
+  const a = p < .65 ? lerp(.4, -1.5, Math.sin(p / .65 * Math.PI / 2)) : lerp(-1.5, 1.7, Math.sin((p - .65) / .35 * Math.PI / 2));
+  ctx.save(); ctx.translate(hx, hy); ctx.scale(dir, 1); ctx.rotate(a);
+  box(-2, -30, 5, 34, '#7a4928', 2);
+  poly([2, -31, 15, -36, 17, -20, 2, -23], '#dce4e8'); box(-5, -30, 7, 8, '#8e9aa0');
+  ctx.restore();
+}
+
+function drawCharacter(c, isPlayer) {
+  const x = c.x, y = c.y;
+  const swing = c.moving ? Math.sin(c.walk) : 0;
+  const bob = c.moving ? Math.abs(Math.cos(c.walk)) * 3.5 : Math.sin(time * 2.5) * .7;
+  const fx = c.faceX, fy = c.faceY, dir = fx < -.05 ? -1 : 1;
+  const action = isPlayer ? c.action : (c.state === 'chop' ? 'chop' : null);
+
+  ell(x, y + 1, 17, 7, 'rgba(20,35,28,0.4)');
+  let stack = null;
+  if (isPlayer) stack = stackItems();
+  else if (c.carry > 0) stack = { items: Array(c.carry).fill('log'), total: c.carry };
+  const sx = x - fx * 15, sy = y - 30 - bob;
+  const drawBack = () => {
+    if (!stack || !stack.total) return;
+    const n = stack.items.length;
+    for (let i = 0; i < n; i++) drawItem(stack.items[i], sx + (c.moving ? Math.sin(c.walk * .5 + i * .4) * i * .25 : 0), sy - i * 8.5);
+    if (stack.total > 10) label('×' + stack.total, sx, sy - n * 8.5 - 8, 13, '#ffe066');
+  };
+  const back = fy > -.5; // 手前向き・横向きなら荷物は体の後ろ
+  if (back) drawBack();
+
+  // ブーツ
+  box(x - 11 + swing * 6 * fx, y - 9 - Math.max(0, swing) * 5, 10, 10, '#4a3222', 3);
+  box(x + 1 - swing * 6 * fx, y - 9 - Math.max(0, -swing) * 5, 10, 10, '#4a3222', 3);
+
+  const by = y - bob;
+  if (isPlayer) {
+    box(x - 13, by - 32, 26, 25, '#c84b31', 7);
+    ctx.fillStyle = 'rgba(255,220,180,.3)'; ctx.fillRect(x - 9, by - 31, 2, 14); ctx.fillRect(x + 7, by - 31, 2, 14);
+    box(x - 10, by - 20, 20, 14, '#2d4263', 4);
+    box(x - 9, by - 30, 4, 12, '#2d4263'); box(x + 5, by - 30, 4, 12, '#2d4263');
+    box(x - 8, by - 20, 3.5, 3.5, '#f2c14e'); box(x + 4.5, by - 20, 3.5, 3.5, '#f2c14e');
+  } else {
+    box(x - 13, by - 32, 26, 26, '#3b7a9e', 7); box(x - 13, by - 17, 26, 3, '#ffd15c');
+  }
+
+  // 頭
+  const hy = by - 44, ox = fx * 5;
+  ell(x, hy, 15, 14, '#f2c197');
+  const ey = hy - 1 + fy * 2;
+  ell(x - 5 + ox, ey, 2, 2.6, '#33231a'); ell(x + 5 + ox, ey, 2, 2.6, '#33231a');
+  if (isPlayer) {
+    ctx.fillStyle = '#5c3824'; ctx.beginPath(); ctx.ellipse(x + ox, hy + 5, 10, 8, 0, 0, Math.PI); ctx.fill();
+    ell(x - 4 + ox, hy + 5, 5, 2.6, '#5c3824'); ell(x + 4 + ox, hy + 5, 5, 2.6, '#5c3824');
+    box(x - 13, hy - 20, 26, 13, '#e6a82e', 7);
+    box(x - 18 + fx * 4, hy - 10, 36, 5, '#b87d14', 2.5);
+  } else {
+    ctx.fillStyle = '#ffd15c'; ctx.beginPath(); ctx.ellipse(x, hy - 6, 16, 14, 0, Math.PI, TAU); ctx.fill();
+    box(x - 18 + fx * 3, hy - 8, 36, 4.5, '#e2ae38', 2); box(x - 2.5, hy - 20, 5, 12, '#fff0b0', 2);
+  }
+
+  // 手と道具
+  const hx = x + dir * 15, hdy = by - 22 + (c.moving && !action ? swing * 3 : 0);
+  if (action === 'chop') drawAxe(hx, hdy, dir, c.chopT);
+  else if (action === 'hammer') {
+    ctx.save(); ctx.translate(hx, hdy); ctx.scale(dir, 1); ctx.rotate(.3 + Math.sin(time * 14) * .9);
+    box(-2, -20, 4, 24, '#7a4928', 2); box(-8, -27, 17, 9, '#8e9aa0', 2); ctx.restore();
+  } else if (action === 'saw') {
+    const o = Math.sin(time * 16) * 7;
+    ctx.save(); ctx.translate(hx + dir * o, hdy); ctx.scale(dir, 1);
+    poly([2, -5, 28, -2, 28, 3, 2, 7], '#dce4e8');
+    ctx.strokeStyle = '#6c7b84'; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (let i = 4; i < 28; i += 4) { ctx.moveTo(i, 5); ctx.lineTo(i + 2, 9); ctx.lineTo(i + 4, 4.5); }
+    ctx.stroke(); box(-5, -7, 9, 15, '#7a4928', 3); ctx.restore();
+  }
+  ell(hx, hdy, 4.5, 4.5, '#f2c197');
+  ell(x - dir * 15, by - 21 - (c.moving ? swing * 3 : 0), 4.5, 4.5, '#f2c197');
+  if (!back) drawBack();
+}
+
+// ================= 描画 =================
+function render() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.save();
+  ctx.translate(VW / 2, VH / 2); ctx.scale(ZOOM, ZOOM); ctx.translate(-cam.x, -cam.y);
+  const v = { l: cam.x - VW / 2 / ZOOM - 4, r: cam.x + VW / 2 / ZOOM + 4, t: cam.y - VH / 2 / ZOOM - 4, b: cam.y + VH / 2 / ZOOM + 4 };
+  drawGround(v);
+  BL.forEach(drawGuide);
+
+  // 全オブジェクトを足元のY座標で昇順ソートして描画
+  const list = [];
+  const seen = (x, y) => x > v.l - 80 && x < v.r + 80 && y > v.t - 20 && y < v.b + 170;
+  for (const t of borderTrees) if (seen(t.x, t.y)) list.push({ y: t.y, f: () => drawTreeShape(t.x, t.y, t.s, 0) });
+  for (const t of trees) if (seen(t.x, t.y)) list.push({ y: t.y, f: () => drawTree(t) });
+  for (const r of rocks) if (seen(r.x, r.y)) list.push({ y: r.y, f: () => drawRock(r) });
+  for (const b of BL) list.push({ y: b.y, f: () => drawBuilding(b) });
+  list.push({ y: buildings.mill.y + 25, f: drawStockpile });
+  for (const w of workers) list.push({ y: w.y, f: () => drawCharacter(w, false) });
+  list.push({ y: player.y, f: () => drawCharacter(player, true) });
+  list.sort((a, b) => a.y - b.y);
+  for (const d of list) d.f();
+
+  for (const f of flyers) {
+    const x = lerp(f.x, player.x - player.faceX * 15, f.t), y = lerp(f.y, player.y - 50, f.t) - Math.sin(f.t * Math.PI) * 50;
+    drawItem(f.type, x, y);
+  }
+  for (const p of particles) { ctx.globalAlpha = 1 - p.age / p.life; ell(p.x, p.y, p.r, p.r, p.color); }
+  ctx.globalAlpha = 1;
+
+  // 進捗バー
+  if (player.action === 'chop') progressBar(player.tree.x, player.tree.y - 126 * player.tree.s, (3 - player.tree.logs + player.chopT) / 3, '#ffb648');
+  for (const w of workers) if (w.state === 'chop' && w.tree && w.tree !== player.tree) progressBar(w.tree.x, w.tree.y - 126 * w.tree.s, (3 - w.tree.logs + w.chopT) / 3, '#7bc8ff');
+  const m = buildings.mill;
+  for (const b of BL) {
+    const cx = (b.x0 + b.x1) / 2 - 23, top = b.y - 182;
+    if (b.busy > 0) {
+      const p = b.id === 'mill' && player.action !== 'saw' ? b.stockT : b.t;
+      progressBar(cx, top, p, '#7ee081');
+    }
+  }
+  if (S.millStock > 0 || S.millOut > 0) label('丸太在庫 ' + S.millStock + '　受取板材 ' + S.millOut, (m.x0 + m.x1) / 2 - 23, m.y + 24, 13, '#fff3d0');
+  for (const f of floats) { ctx.globalAlpha = clamp(2 - f.age * 2, 0, 1); label(f.text, f.x, f.y, 15, f.color); }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  if (joy.id !== null) {
+    ell(joy.sx, joy.sy, JR, JR, 'rgba(255,255,255,.18)');
+    ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(joy.sx, joy.sy, JR, 0, TAU); ctx.stroke();
+    ell(joy.x, joy.y, 24, 24, 'rgba(255,255,255,.75)');
+  }
+  drawArrow();
+}
+
+// 画面外の目的地を示す矢印
+function drawArrow() {
+  const cap = capacity();
+  let target = null;
+  if (S.furn >= 3 || (S.furn > 0 && S.plank < 2)) target = buildings.market;
+  else if (S.plank >= Math.min(8, cap) || (S.plank >= 2 && S.log === 0)) target = buildings.shop;
+  else if (S.log >= Math.min(6, cap)) target = buildings.mill;
+  if (!target || isNear(target)) return;
+  const dx = (target.x0 + target.x1) / 2 - player.x, dy = target.y - target.d / 2 - player.y;
+  const a = Math.atan2(dy, dx), R = 82;
+  const x = VW / 2 + Math.cos(a) * R, y = VH / 2 + Math.sin(a) * R;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+  poly([12, 0, -8, -10, -3, 0, -8, 10], 'rgba(255,230,90,.95)');
+  ctx.restore();
+  label(target.name, x, y + 17, 10, '#fff3b0');
+}
+
+// ================= HUD =================
+const $ = id => document.getElementById(id);
+const cache = {};
+function setText(id, v) { if (cache[id] !== v) { cache[id] = v; $(id).textContent = v; } }
+function updateHUD() {
+  setText('lvt', 'Lv.' + S.level);
+  setText('xpt', 'XP ' + S.xp + '/' + xpNeed());
+  $('xpfill').style.width = (S.xp / xpNeed() * 100) + '%';
+  setText('money', '🪙 ' + S.money.toLocaleString());
+  const cap = capacity();
+  // 運搬容量の上限があるのは丸太のみ。板材・家具は個数だけを表示する。
+  for (const [id, n] of [['r-log', S.log], ['r-plank', S.plank], ['r-furn', S.furn]]) {
+    const el = $(id).lastElementChild;
+    const v = id === 'r-log' ? n + ' / ' + cap : n.toLocaleString();
+    if (el.textContent !== v) el.textContent = v;
+    $(id).classList.toggle('full', id === 'r-log' && n >= cap);
+  }
+  const wk = $('r-work').lastElementChild, wv = S.up.worker + ' 人';
+  if (wk.textContent !== wv) wk.textContent = wv;
+
+  const q = questAt(S.quest);
+  const have = clamp(S.total[q.key] - (q.total - q.need), 0, q.need);
+  setText('qno', 'QUEST ' + (S.quest + 1));
+  setText('qtitle', q.title);
+  setText('qprog', have + ' / ' + q.need);
+  setText('qrew', '🪙' + q.reward.toLocaleString() + '+XP');
+  $('qfill').style.width = (have / q.need * 100) + '%';
+
+  document.querySelectorAll('.btn').forEach(b => {
+    const k = b.dataset.up, max = S.up[k] >= UPS[k].max;
+    const html = '<b>' + UPS[k].label + '</b>Lv.' + S.up[k] + '<span>' + (max ? 'MAX' : '🪙' + cost(k).toLocaleString()) + '</span>';
+    if (b.dataset.html !== html) { b.dataset.html = html; b.innerHTML = html; }
+    b.classList.toggle('poor', !max && S.money < cost(k));
+  });
+}
+
+// ================= セーブ / ロード =================
+function save() {
+  if (noSave) return;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (_) {}
+}
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (!d) return false;
+    const num = (v, def) => Number.isFinite(v) && v >= 0 ? Math.floor(v) : def;
+    for (const k of ['money', 'xp', 'log', 'plank', 'furn', 'quest', 'millStock', 'millOut']) S[k] = num(d[k], S[k]);
+    S.level = Math.max(1, num(d.level, 1));
+    for (const k in S.up) S.up[k] = Math.min(UPS[k].max, num(d.up && d.up[k], 0));
+    for (const k in S.total) S.total[k] = num(d.total && d.total[k], 0);
+    return true;
+  } catch (_) { return false; }
+}
+const loaded = load();
+for (let i = 0; i < S.up.worker; i++) addWorker();
+setInterval(save, 4000);
+window.addEventListener('pagehide', save);
+document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); endJoy(); } });
+
+// ================= メインループ =================
+let last = performance.now(), hudT = 0;
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  update(dt);
+  render();
+  hudT -= dt;
+  if (hudT <= 0) { hudT = .1; updateHUD(); }
+  requestAnimationFrame(frame);
+}
+updateHUD();
+toast(loaded ? 'おかえりなさい！' : '画面をスワイプして木に近づこう 🌲');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
